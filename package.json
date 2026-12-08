@@ -1,0 +1,32 @@
+{
+  "name": "metrosetu-server",
+  "version": "1.0.0",
+  "description": "Backend for MetroSetu",
+  "main": "index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js",
+    "dev:memory": "node -e \"process.env.USE_IN_MEMORY_DB='true';require('./index.js')\"",
+    "seed:admin": "node scripts/seedAdmin.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "author": "Aish",
+  "license": "ISC",
+  "dependencies": {
+    "axios": "^1.13.5",
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.3.4",
+    "multer": "^1.4.5-lts.1",
+    "socket.io": "^4.8.3",
+    "uuid": "^13.0.0"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^11.3.0",
+    "nodemon": "^3.1.0"
+  }
+}
