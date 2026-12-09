@@ -1150,7 +1150,11 @@ exports.completeSession = async (req, res) => {
       { $set: { status: "completed" } }
     );
 
-    const payload = { sessionId: String(sessionId), completedAt: session.completedAt.toISOString() };
+    const payload = {
+      sessionId: String(sessionId),
+      destinationName: session.destinationName || session.destination?.name || "",
+      completedAt: session.completedAt.toISOString(),
+    };
     if (io) {
       emitToSession(io, sessionId, "ride:session_completed", payload);
       pIds.forEach((uid) => emitToUser(io, uid, "ride:session_completed", payload));

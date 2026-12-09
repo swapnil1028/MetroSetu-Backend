@@ -3,6 +3,7 @@ const PersonalRide = require("../models/PersonalRide");
 const User = require("../models/User");
 const AdminWallet = require("../models/AdminWallet");
 const SOSAlert = require("../models/SOSAlert");
+const { notifyEmergencyContacts } = require("../services/emergencyNotificationService");
 
 const COMMISSION_RATE = 0.04; // 4%
 
@@ -280,7 +281,7 @@ exports.myRides = async (req, res) => {
 exports.reportSOS = async (req, res) => {
   try {
     const ride = await PersonalRide.findById(req.params.rideId)
-      .populate("user", "name email phone gender")
+      .populate("user", "name email phone gender safetyContacts")
       .populate("driver", "name phone");
     if (!ride) return res.status(404).json({ message: "Ride not found" });
     const userId = ride.user?._id?.toString() || ride.user?.toString();
@@ -288,6 +289,29 @@ exports.reportSOS = async (req, res) => {
     if (ride.status !== "ride_started" && ride.status !== "accepted") {
       return res.status(400).json({ message: "SOS can only be reported for an active ride" });
     }
+
+    const bodyLat = Number(req.body?.lat);
+    const bodyLng = Number(req.body?.lng);
+    const bodyAcc = Number(req.body?.accuracy);
+    const hasLiveCoords = Number.isFinite(bodyLat) && Number.isFinite(bodyLng);
+    const lat = hasLiveCoords ? bodyLat : ride.pickupLat;
+    const lng = hasLiveCoords ? bodyLng : ride.pickupLng;
+    const mapsUrl = lat != null && lng != null ? `https://www.google.com/maps?q=${lat},${lng}` : "";
+    const sosLocation = {
+      lat,
+      lng,
+      accuracy: Number.isFinite(bodyAcc) ? Math.round(bodyAcc) : null,
+      mapsUrl,
+      source: hasLiveCoords ? "live_gps" : "ride_pickup_fallback",
+    };
+
+    const { results: contactNotifications, plainText } = await notifyEmergencyContacts({
+      user: ride.user,
+      driver: ride.driver,
+      ride,
+      location: sosLocation,
+    });
+
     const alert = await SOSAlert.create({
       ride: ride._id,
       user: ride.user._id || ride.user,
@@ -312,6 +336,8 @@ exports.reportSOS = async (req, res) => {
         offeredPrice: ride.offeredPrice,
         vehicleType: ride.vehicleType,
       },
+      sosLocation,
+      contactNotifications,
     });
     const io = req.app.get("io");
     if (io) {
@@ -321,10 +347,18 @@ exports.reportSOS = async (req, res) => {
         user: alert.userSnapshot,
         driver: alert.driverSnapshot,
         ride: alert.rideSnapshot,
+        sosLocation: alert.sosLocation,
+        contactNotifications: alert.contactNotifications,
         createdAt: alert.createdAt,
       });
     }
-    res.status(201).json({ message: "SOS sent to admin. Help is on the way.", alertId: alert._id });
+    res.status(201).json({
+      message: "SOS sent to admin and emergency contacts notified.",
+      alertId: alert._id,
+      location: sosLocation,
+      contactNotifications,
+      whatsappShareText: plainText,
+    });
   } catch (error) {
     console.error("SOS report error:", error);
     res.status(500).json({ message: "Server Error" });

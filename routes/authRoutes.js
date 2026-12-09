@@ -4,7 +4,7 @@ const {
   signup, login, concessionSignup, adminLogin,
   getConcessionApplicants, approveConcession, rejectConcession, serveConcessionDocument,
   driverSignup, getDriverApplicants, approveDriver, rejectDriver, serveDriverDocument,
-  getAdminHistory, getSOSAlerts, getAllUsers, updateUserRole, me, updateDriverStatus, updateDriverLocation, updateSafetyContacts, getMyHistory, getDriverEarnings,
+  getAdminHistory, getSOSAlerts, getAllUsers, updateUserRole, deleteUser, me, updateDriverStatus, updateDriverLocation, updateSafetyContacts, getMyHistory, getDriverEarnings,
 } = require("../controllers/authController");
 const { concessionUpload, driverUpload } = require("../middleware/uploadMiddleware");
 const { protect, adminOnly } = require("../middleware/authMiddleware");
@@ -32,5 +32,6 @@ router.get("/admin/history", protect, adminOnly, getAdminHistory);
 router.get("/admin/sos-alerts", protect, adminOnly, getSOSAlerts);
 router.get("/admin/users", protect, adminOnly, getAllUsers);
 router.patch("/admin/users/:userId/role", protect, adminOnly, updateUserRole);
+router.delete("/admin/users/:userId", protect, adminOnly, deleteUser);
 
 module.exports = router;

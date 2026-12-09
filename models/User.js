@@ -36,6 +36,7 @@ const userSchema = new mongoose.Schema(
         name: { type: String, required: true },
         relationship: { type: String, default: "Contact" },
         phone: { type: String, required: true },
+        email: { type: String, default: "" },
       },
     ],
     // Concession application

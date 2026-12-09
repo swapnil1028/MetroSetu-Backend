@@ -26,6 +26,23 @@ const sosAlertSchema = new mongoose.Schema(
       offeredPrice: Number,
       vehicleType: String,
     },
+    sosLocation: {
+      lat: Number,
+      lng: Number,
+      accuracy: Number,
+      mapsUrl: String,
+      source: { type: String, default: "ride_pickup_fallback" },
+    },
+    contactNotifications: [
+      {
+        name: String,
+        email: String,
+        phone: String,
+        emailSent: { type: Boolean, default: false },
+        smsSent: { type: Boolean, default: false },
+        status: String,
+      },
+    ],
     status: { type: String, enum: ["active", "acknowledged", "resolved"], default: "active" },
   },
   { timestamps: true }

@@ -527,6 +527,40 @@ exports.updateUserRole = async (req, res) => {
   }
 };
 
+exports.deleteUser = async (req, res) => {
+  try {
+    const { userId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(userId)) {
+      return res.status(400).json({ message: "Invalid user ID" });
+    }
+
+    if (String(userId) === String(req.user.id)) {
+      return res.status(400).json({ message: "You cannot delete your own account" });
+    }
+
+    const deleted = await User.findByIdAndDelete(userId).select("-password").lean();
+    if (!deleted) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    // Clean up pending ride requests created by the deleted user
+    try {
+      const RideRequest = require("../models/RideRequest");
+      await RideRequest.deleteMany({ user: userId });
+    } catch {
+      // Ignore cleanup errors if model is unused
+    }
+
+    res.json({
+      message: `User "${deleted.name}" deleted successfully`,
+      deletedUserId: String(deleted._id),
+    });
+  } catch {
+    res.status(500).json({ message: "Server Error" });
+  }
+};
+
 exports.me = async (req, res) => {
   try {
     const user = await User.findById(req.user.id).select("-password").lean();
@@ -599,6 +633,7 @@ exports.updateSafetyContacts = async (req, res) => {
         name: String(c?.name || "").trim(),
         relationship: String(c?.relationship || "Contact").trim() || "Contact",
         phone: String(c?.phone || "").trim(),
+        email: String(c?.email || "").trim(),
       }))
       .filter((c) => c.name && c.phone)
       .slice(0, 5);
