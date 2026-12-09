@@ -3,25 +3,95 @@ const axios = require("axios");
 
 function buildTransporter() {
   const user = process.env.SMTP_USER || process.env.EMAIL_USER;
-  const pass = process.env.SMTP_PASS || process.env.EMAIL_PASS;
+  const pass = (process.env.SMTP_PASS || process.env.EMAIL_PASS || "").replace(/\s+/g, "");
   if (!user || !pass) return null;
 
-  const host = process.env.SMTP_HOST;
+  const host = process.env.SMTP_HOST || "smtp.gmail.com";
   const port = Number(process.env.SMTP_PORT || 587);
 
-  if (host) {
-    return nodemailer.createTransport({
-      host,
-      port,
-      secure: port === 465,
-      auth: { user, pass },
-    });
-  }
-
   return nodemailer.createTransport({
-    service: "gmail",
+    host,
+    port,
+    secure: port === 465,
+    requireTLS: port === 587,
+    family: 4, // Force IPv4 to avoid IPv6 timeouts on cloud hosts like Render
+    connectionTimeout: 8000,
+    greetingTimeout: 8000,
+    socketTimeout: 10000,
     auth: { user, pass },
   });
+}
+
+async function sendViaBrevo({ toEmail, toName, fromEmail, subject, text, html }) {
+  const apiKey = process.env.BREVO_API_KEY;
+  if (!apiKey || !toEmail) return false;
+
+  await axios.post(
+    "https://api.brevo.com/v3/smtp/email",
+    {
+      sender: { name: "MetroSetu SOS", email: fromEmail },
+      to: [{ email: toEmail, name: toName || toEmail }],
+      subject,
+      textContent: text,
+      htmlContent: html,
+    },
+    {
+      headers: {
+        "api-key": apiKey,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      timeout: 8000,
+    }
+  );
+  return true;
+}
+
+async function sendViaResend({ toEmail, fromEmail, subject, text, html }) {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey || !toEmail) return false;
+
+  await axios.post(
+    "https://api.resend.com/emails",
+    {
+      from: process.env.RESEND_FROM || `MetroSetu SOS <${fromEmail || "onboarding@resend.dev"}>`,
+      to: [toEmail],
+      subject,
+      text,
+      html,
+    },
+    {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      timeout: 8000,
+    }
+  );
+  return true;
+}
+
+async function sendEmail({ toEmail, toName, fromEmail, subject, text, html, transporter }) {
+  // Prefer HTTPS email APIs first because cloud free tiers (like Render) often block outbound SMTP ports
+  if (process.env.BREVO_API_KEY) {
+    await sendViaBrevo({ toEmail, toName, fromEmail, subject, text, html });
+    return "brevo_sent";
+  }
+  if (process.env.RESEND_API_KEY) {
+    await sendViaResend({ toEmail, fromEmail, subject, text, html });
+    return "resend_sent";
+  }
+  if (transporter) {
+    await transporter.sendMail({
+      from: `"MetroSetu SOS" <${fromEmail}>`,
+      to: toEmail,
+      subject,
+      text,
+      html,
+    });
+    return "smtp_sent";
+  }
+  return null;
 }
 
 async function sendTwilioSMS(toPhone, body) {
@@ -87,7 +157,7 @@ async function notifyEmergencyContacts({ user, driver, ride, location }) {
   `;
 
   const transporter = buildTransporter();
-  const fromEmail = process.env.SMTP_USER || process.env.EMAIL_USER || "alerts@metrosetu.app";
+  const fromEmail = process.env.EMAIL_FROM || process.env.SMTP_USER || process.env.EMAIL_USER || "alerts@metrosetu.app";
 
   const results = await Promise.all(
     contacts.map(async (c) => {
@@ -95,22 +165,24 @@ async function notifyEmergencyContacts({ user, driver, ride, location }) {
       let smsSent = false;
       const notes = [];
 
-      if (c.email && transporter) {
+      if (c.email && (process.env.BREVO_API_KEY || process.env.RESEND_API_KEY || transporter)) {
         try {
-          await transporter.sendMail({
-            from: `"MetroSetu SOS" <${fromEmail}>`,
-            to: c.email,
+          const mode = await sendEmail({
+            toEmail: c.email,
+            toName: c.name,
+            fromEmail,
             subject: `URGENT SOS: ${riderName} needs help (MetroSetu)`,
             text: plainText,
             html,
+            transporter,
           });
           emailSent = true;
-          notes.push("email_sent");
+          notes.push(mode || "email_sent");
         } catch (err) {
-          notes.push(`email_failed:${err.message}`);
+          notes.push(`email_failed:${err.response?.data?.message || err.message}`);
         }
       } else if (c.email) {
-        notes.push("email_logged_smtp_not_configured");
+        notes.push("email_logged_not_configured");
       }
 
       if (c.phone) {
@@ -133,18 +205,20 @@ async function notifyEmergencyContacts({ user, driver, ride, location }) {
     })
   );
 
-  // Also email admin if SMTP is configured and ADMIN_EMAIL is provided
-  if (transporter && process.env.ADMIN_EMAIL) {
+  // Also email admin if configured
+  if (process.env.ADMIN_EMAIL && (process.env.BREVO_API_KEY || process.env.RESEND_API_KEY || transporter)) {
     try {
-      await transporter.sendMail({
-        from: `"MetroSetu SOS" <${fromEmail}>`,
-        to: process.env.ADMIN_EMAIL,
+      await sendEmail({
+        toEmail: process.env.ADMIN_EMAIL,
+        toName: "MetroSetu Admin",
+        fromEmail,
         subject: `ADMIN SOS ALERT: ${riderName}`,
         text: plainText,
         html,
+        transporter,
       });
     } catch (err) {
-      console.warn("Admin SOS email failed:", err.message);
+      console.warn("Admin SOS email failed:", err.response?.data?.message || err.message);
     }
   }
 
