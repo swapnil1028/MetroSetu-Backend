@@ -476,6 +476,152 @@ exports.getSOSAlerts = async (req, res) => {
   }
 };
 
+exports.updateSOSAlertStatus = async (req, res) => {
+  try {
+    const { alertId } = req.params;
+    const { status } = req.body || {};
+    if (!mongoose.Types.ObjectId.isValid(alertId)) {
+      return res.status(400).json({ message: "Invalid SOS alert ID" });
+    }
+    if (!["active", "acknowledged", "resolved"].includes(status)) {
+      return res.status(400).json({ message: "Invalid status" });
+    }
+
+    const updated = await SOSAlert.findByIdAndUpdate(
+      alertId,
+      { $set: { status } },
+      { new: true }
+    ).lean();
+
+    if (!updated) {
+      return res.status(404).json({ message: "SOS alert not found" });
+    }
+
+    const io = req.app.get("io");
+    if (io) {
+      io.to("admin").emit("sos:updated", { alertId: String(updated._id), status: updated.status });
+    }
+
+    res.json({ message: `SOS marked as ${status}`, alert: updated });
+  } catch {
+    res.status(500).json({ message: "Server Error" });
+  }
+};
+
+exports.triggerStandaloneSOS = async (req, res) => {
+  try {
+    if (String(req.user.id) === "admin" || !mongoose.Types.ObjectId.isValid(req.user.id)) {
+      return res.status(403).json({ message: "Rider account required to send SOS" });
+    }
+
+    const user = await User.findById(req.user.id).select("name email phone gender safetyContacts").lean();
+    if (!user) return res.status(404).json({ message: "User not found" });
+
+    const { lat: rawLat, lng: rawLng, accuracy, sessionId } = req.body || {};
+    const { notifyEmergencyContacts } = require("../services/emergencyNotificationService");
+
+    let sharedSession = null;
+    if (sessionId && mongoose.Types.ObjectId.isValid(sessionId)) {
+      const RideSession = require("../models/RideSession");
+      sharedSession = await RideSession.findById(sessionId).lean();
+    }
+
+    const bodyLat = Number(rawLat);
+    const bodyLng = Number(rawLng);
+    const hasLiveCoords = Number.isFinite(bodyLat) && Number.isFinite(bodyLng);
+    const fallbackLat = sharedSession?.finalPickupPoint?.lat ?? sharedSession?.commonSpot?.lat ?? null;
+    const fallbackLng = sharedSession?.finalPickupPoint?.lng ?? sharedSession?.commonSpot?.lng ?? null;
+    const lat = hasLiveCoords ? bodyLat : fallbackLat;
+    const lng = hasLiveCoords ? bodyLng : fallbackLng;
+    const mapsUrl = lat != null && lng != null ? `https://www.google.com/maps?q=${lat},${lng}` : "";
+
+    const sosLocation = {
+      lat,
+      lng,
+      accuracy: Number.isFinite(Number(accuracy)) ? Math.round(Number(accuracy)) : null,
+      mapsUrl,
+      source: hasLiveCoords ? "live_gps" : "ride_pickup_fallback",
+    };
+
+    const driverObj = sharedSession?.driverAssignment?.driverId
+      ? {
+          name: sharedSession.driverAssignment.driverName || "Assigned Driver",
+          phone: sharedSession.driverAssignment.driverPhone || "N/A",
+        }
+      : { name: "N/A (Safety Center SOS)", phone: "—" };
+
+    const rideObj = sharedSession
+      ? {
+          vehicleType: sharedSession.driverAssignment?.vehicleType || "Shared Auto",
+          pickupAddress: sharedSession.finalPickupPoint?.name || sharedSession.commonSpot?.name || "Shared Pickup",
+          dropAddress: sharedSession.destinationName || sharedSession.destination?.name || "Metro Station",
+          offeredPrice: sharedSession.estimatedFare || 0,
+        }
+      : {
+          vehicleType: "Safety Center",
+          pickupAddress: mapsUrl ? `Live GPS (${lat?.toFixed(4)}, ${lng?.toFixed(4)})` : "Safety Center",
+          dropAddress: "Emergency Assistance",
+          offeredPrice: 0,
+        };
+
+    const { results: contactNotifications, plainText } = await notifyEmergencyContacts({
+      user,
+      driver: driverObj,
+      ride: rideObj,
+      location: sosLocation,
+    });
+
+    const alert = await SOSAlert.create({
+      sharedSession: sharedSession?._id || undefined,
+      rideType: sharedSession ? "shared" : "standalone",
+      user: user._id,
+      driver: sharedSession?.driverAssignment?.driverId || undefined,
+      userSnapshot: {
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+        gender: user.gender,
+      },
+      driverSnapshot: driverObj,
+      rideSnapshot: {
+        pickupAddress: rideObj.pickupAddress,
+        dropAddress: rideObj.dropAddress,
+        pickupLat: lat,
+        pickupLng: lng,
+        offeredPrice: rideObj.offeredPrice,
+        vehicleType: rideObj.vehicleType,
+      },
+      sosLocation,
+      contactNotifications,
+    });
+
+    const io = req.app.get("io");
+    if (io) {
+      io.to("admin").emit("sos:alert", {
+        alertId: alert._id,
+        rideType: alert.rideType,
+        user: alert.userSnapshot,
+        driver: alert.driverSnapshot,
+        ride: alert.rideSnapshot,
+        sosLocation: alert.sosLocation,
+        contactNotifications: alert.contactNotifications,
+        createdAt: alert.createdAt,
+      });
+    }
+
+    res.status(201).json({
+      message: "SOS sent to admin and emergency contacts notified.",
+      alertId: alert._id,
+      location: sosLocation,
+      contactNotifications,
+      whatsappShareText: plainText,
+    });
+  } catch (error) {
+    console.error("Standalone SOS error:", error);
+    res.status(500).json({ message: "Server Error" });
+  }
+};
+
 // ================= ADMIN USER & ROLE MANAGEMENT =================
 exports.getAllUsers = async (req, res) => {
   try {

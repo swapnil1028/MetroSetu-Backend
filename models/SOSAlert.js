@@ -2,9 +2,11 @@ const mongoose = require("mongoose");
 
 const sosAlertSchema = new mongoose.Schema(
   {
-    ride: { type: mongoose.Schema.Types.ObjectId, ref: "PersonalRide", required: true },
+    ride: { type: mongoose.Schema.Types.ObjectId, ref: "PersonalRide", required: false },
+    sharedSession: { type: mongoose.Schema.Types.ObjectId, ref: "RideSession", required: false },
+    rideType: { type: String, enum: ["personal", "shared", "standalone"], default: "personal" },
     user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-    driver: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    driver: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: false },
     // Snapshot for emergency handling (names, phones, addresses)
     userSnapshot: {
       name: String,

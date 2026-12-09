@@ -4,7 +4,7 @@ const {
   signup, login, concessionSignup, adminLogin,
   getConcessionApplicants, approveConcession, rejectConcession, serveConcessionDocument,
   driverSignup, getDriverApplicants, approveDriver, rejectDriver, serveDriverDocument,
-  getAdminHistory, getSOSAlerts, getAllUsers, updateUserRole, deleteUser, me, updateDriverStatus, updateDriverLocation, updateSafetyContacts, getMyHistory, getDriverEarnings,
+  getAdminHistory, getSOSAlerts, updateSOSAlertStatus, triggerStandaloneSOS, getAllUsers, updateUserRole, deleteUser, me, updateDriverStatus, updateDriverLocation, updateSafetyContacts, getMyHistory, getDriverEarnings,
 } = require("../controllers/authController");
 const { concessionUpload, driverUpload } = require("../middleware/uploadMiddleware");
 const { protect, adminOnly } = require("../middleware/authMiddleware");
@@ -30,6 +30,8 @@ router.patch("/driver/:userId/reject", protect, adminOnly, rejectDriver);
 router.get("/driver/document/:userId/:docType", serveDriverDocument);
 router.get("/admin/history", protect, adminOnly, getAdminHistory);
 router.get("/admin/sos-alerts", protect, adminOnly, getSOSAlerts);
+router.patch("/admin/sos-alerts/:alertId/status", protect, adminOnly, updateSOSAlertStatus);
+router.post("/sos/emergency", protect, triggerStandaloneSOS);
 router.get("/admin/users", protect, adminOnly, getAllUsers);
 router.patch("/admin/users/:userId/role", protect, adminOnly, updateUserRole);
 router.delete("/admin/users/:userId", protect, adminOnly, deleteUser);
